@@ -38,7 +38,11 @@ def _fetch_metadata(src_id: str, src_type: SourceType) -> Optional[Paper]:
     if src_type == SourceType.pmid:
         fetchers.insert(0, PubMedFetcher())
     for fetcher in fetchers:
+        import os
+        os.environ["PAPERMAN_CURRENT_SOURCE"] = fetcher.name
+        stage("metadata_fetch", outcome="started", source=fetcher.name)
         paper = fetcher.fetch(src_id, src_type)
+        stage("metadata_fetch", outcome="found" if paper else "not_found", source=fetcher.name)
         if paper:
             paper.source_id = src_id
             stage("metadata", outcome="found", source=fetcher.name, publisher=paper.publisher, journal=paper.journal, title=paper.title)
@@ -47,14 +51,47 @@ def _fetch_metadata(src_id: str, src_type: SourceType) -> Optional[Paper]:
     return None
 
 
+def _cached_or_fetch(identifier, source_type, cache):
+    """Reuse previously fetched DOI metadata before hitting remote APIs."""
+    from paperman.progress import stage
+    cached = cache.get(identifier) if source_type == SourceType.doi else None
+    if source_type == SourceType.doi:
+        from paperman.input_metadata import lookup, merge_missing
+        supplied = lookup(identifier)
+        if supplied:
+            merged = merge_missing(cached, supplied)
+            if merged.title and merged.authors and merged.year:
+                stage("metadata", outcome="found", source=merged.metadata_source,
+                      publisher=merged.publisher, journal=merged.journal, title=merged.title,
+                      cached=bool(cached), input_reused=True)
+                return merged
+            fetched = _fetch_metadata(identifier, source_type)
+            result = merge_missing(fetched, merged) if fetched else merged if merged.title else None
+            if result:
+                stage("metadata", outcome="found", source=result.metadata_source,
+                      publisher=result.publisher, journal=result.journal, title=result.title,
+                      cached=bool(cached), input_reused=True)
+            return result
+    if cached and cached.title:
+        stage("metadata", outcome="found", source=cached.metadata_source or "cache",
+              publisher=cached.publisher, journal=cached.journal, title=cached.title,
+              cached=True)
+        return cached
+    return _fetch_metadata(identifier, source_type)
+
+
 def _resolve_pmcid(paper: Paper) -> None:
     from paperman.progress import stage
     stage("pmc_lookup", outcome="started")
+    if not paper.pmcid and any(x.get("input_oa") for x in paper.fulltext_links):
+        stage("pmc_lookup", outcome="deferred_until_pmc_source")
+        return
     if paper.doi and not paper.pmcid:
         pmcid = PubMedFetcher.resolve_pmcid(paper.doi)
         if pmcid:
             paper.pmcid = pmcid
             logger.info(f"PMCID: {pmcid}")
+    stage("pmc_lookup", outcome="found" if paper.pmcid else "not_found")
 
 
 @app.command()
@@ -320,7 +357,7 @@ def batch(
             progress.update(task, description=id_[:60])
             src = classify(id_)
 
-            paper = _fetch_metadata(src.cleaned, src.type)
+            paper = _cached_or_fetch(src.cleaned, src.type, cache)
             if paper is None:
                 console.print(f"[red]✗[/] {id_}  [dim]metadata not found[/dim]")
                 results.append({"identifier": id_, "status": "failure", "pdf": "no", "yaml": "no"})
@@ -415,7 +452,7 @@ def import_bib(
 
             progress.update(task, description=identifier[:60])
             src = classify(identifier)
-            paper = _fetch_metadata(src.cleaned, src.type)
+            paper = _cached_or_fetch(src.cleaned, src.type, cache)
             if paper is None:
                 console.print(f"[red]✗[/] {identifier}  [dim]metadata not found[/dim]")
                 progress.advance(task)

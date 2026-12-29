@@ -90,8 +90,8 @@ def test_pipeline_downloaders_sorted():
     pipeline = DownloadPipeline()
     priorities = [d.priority for d in pipeline.downloaders]
     assert priorities == sorted(priorities)
-    assert pipeline.downloaders[0].name == "arxiv"
-    assert [d.name for d in pipeline.downloaders] == ["arxiv", "pmc", "scihub", "publisher"]
+    assert pipeline.downloaders[0].name == "open_access"
+    assert [d.name for d in pipeline.downloaders] == ["open_access", "arxiv", "pmc", "scihub", "publisher"]
 
 
 def test_openalex_abstract_decoding():

@@ -1,3 +1,4 @@
+import pytest
 from unittest.mock import Mock
 from paperman.downloaders.scihub import SciHubDownloader
 from paperman.downloaders.pipeline import DownloadPipeline
@@ -8,6 +9,7 @@ def test_extract_all_pdf_elements():
     assert SciHubDownloader.extract_urls(html, "https://example/doi/x") == [
         "https://example/a.pdf", "https://cdn.example/b.pdf", "https://example/doi/c.pdf"]
 
+@pytest.mark.usefixtures('accept_identity')
 def test_pipeline_tries_next_candidate(tmp_path):
     source=Mock()
     source.name="test"

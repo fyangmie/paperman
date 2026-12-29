@@ -53,13 +53,14 @@ def test_resume_after_directory_move(tmp_path, monkeypatch):
         raise AssertionError("Existing readable PDF must not trigger network download")
 
     monkeypatch.setattr(bulk, "run_bounded", no_download)
+    monkeypatch.setattr(bulk, "audit", lambda *a: [{"path":"pdfs/article.pdf","status":"verified"}])
     bulk.main()
     row = json.loads((moved / bulk.key(doi) / "result.json").read_text())
     assert row["pdf_files"] == ["pdfs/article.pdf"]
-    assert row["status"] == "needs_review"
+    assert row["status"] == "downloaded"
     totals = json.loads((moved / "summary.json").read_text())
     assert totals["saved_pdf_papers"] == 1
-    assert totals["verified_pdf_papers"] == 0
+    assert totals["verified_pdf_papers"] == 1
 
 
 def test_summary_does_not_promote_legacy_downloads(tmp_path):
@@ -120,3 +121,44 @@ def test_interrupted_task_is_recorded(tmp_path, monkeypatch):
         bulk.main()
     assert json.loads((output / "run.json").read_text())["state"] == "interrupted"
     assert json.loads((output / "summary.json").read_text())["status_counts"] == {"interrupted": 1}
+
+def test_separate_state_does_not_overwrite_shared_summary(tmp_path, monkeypatch):
+    from pypdf import PdfWriter
+    doi = "10.1234/shared"
+    root = tmp_path / "documents"
+    folder = root / bulk.key(doi)
+    (folder / "pdfs").mkdir(parents=True)
+    writer = PdfWriter()
+    writer.add_blank_page(width=100, height=100)
+    writer.write(folder / "pdfs" / "main.pdf")
+    bulk.save(folder / "result.json", {"doi": doi, "status": "downloaded"})
+    bulk.save(root / "summary.json", {"supervisor": "owns this file"})
+    inputs = tmp_path / "dois.txt"
+    inputs.write_text(doi)
+    state = tmp_path / "worker-state"
+    monkeypatch.setattr(sys, "argv", ["bulk", str(inputs), "--output", str(root), "--state-dir", str(state)])
+    monkeypatch.setattr(bulk, "run_bounded", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("Must skip existing PDF")))
+    monkeypatch.setattr(bulk, "audit", lambda *a: [{"path":"pdfs/main.pdf","status":"verified"}])
+    bulk.main()
+    assert json.loads((root / "summary.json").read_text()) == {"supervisor": "owns this file"}
+    assert json.loads((state / "summary.json").read_text())["saved_pdf_papers"] == 1
+    assert (folder / "pdfs" / "main.pdf").exists()
+    assert not (state / bulk.key(doi)).exists()
+
+
+def test_overlapping_workers_cannot_write_same_doi(tmp_path, monkeypatch):
+    import fcntl
+    import pytest
+    doi = "10.1234/locked"
+    root = tmp_path / "documents"
+    folder = root / bulk.key(doi)
+    folder.mkdir(parents=True)
+    inputs = tmp_path / "dois.txt"
+    inputs.write_text(doi)
+    monkeypatch.setattr(sys, "argv", ["bulk", str(inputs), "--output", str(root), "--state-dir", str(tmp_path / "state")])
+    with (folder / ".download.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with pytest.raises(SystemExit) as error:
+            bulk.main()
+        assert error.value.code == 2
+    assert not (folder / "result.json").exists()

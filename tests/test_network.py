@@ -1,6 +1,7 @@
 from unittest.mock import patch
 
 import requests
+import pytest
 
 from paperman.utils.network import HTTPClient, _load_proxy
 
@@ -59,6 +60,17 @@ def test_http_get_returns_none_on_error(tmp_path, monkeypatch):
     client = HTTPClient()
     with patch.object(client.sess, "get", side_effect=requests.RequestException("fail")):
         assert client.get("https://example.com") is None
+
+
+@pytest.mark.parametrize("method", ["get", "head", "post"])
+def test_malformed_redirect_does_not_abort_other_sources(tmp_path, monkeypatch, method):
+    monkeypatch.setattr("paperman.utils.network.CONFIG_PATH", tmp_path / "nonexistent.ini")
+    client = HTTPClient()
+    # Requests decodes Location as UTF-8; some repository redirects use invalid bytes.
+    error = UnicodeDecodeError("utf-8", b"\xed", 0, 1, "invalid continuation byte")
+    with patch.object(client.sess, method, side_effect=error), patch.object(client, "_diagnose") as diagnose:
+        assert getattr(client, method)("https://example.com/repository") is None
+    assert diagnose.call_args.kwargs["error"] == "UnicodeDecodeError"
 
 
 def test_http_head_returns_none_on_error(tmp_path, monkeypatch):

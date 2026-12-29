@@ -252,7 +252,7 @@ def test_pubmed_search_by_query_fails(tmp_path, monkeypatch):
 def test_pubmed_resolve_pmcid(tmp_path, monkeypatch):
     monkeypatch.setattr("paperman.fetchers.pubmed.CONFIG_PATH", tmp_path / "nonexistent.ini")
     from paperman.fetchers.pubmed import PubMedFetcher
-    with patch("paperman.fetchers.pubmed.http.get", return_value=MockResponse(PUBMED_IDCONV_RESP)):
+    with patch("paperman.utils.arxiv_rate.polite_get", return_value=MockResponse(PUBMED_IDCONV_RESP)):
         pmcid = PubMedFetcher.resolve_pmcid("10.1234/test")
     assert pmcid == "PMC12345678"
 
@@ -260,7 +260,7 @@ def test_pubmed_resolve_pmcid(tmp_path, monkeypatch):
 def test_pubmed_resolve_pmcid_not_found(tmp_path, monkeypatch):
     monkeypatch.setattr("paperman.fetchers.pubmed.CONFIG_PATH", tmp_path / "nonexistent.ini")
     from paperman.fetchers.pubmed import PubMedFetcher
-    with patch("paperman.fetchers.pubmed.http.get", return_value=MockResponse({"records": []})):
+    with patch("paperman.utils.arxiv_rate.polite_get", return_value=MockResponse({"records": []})):
         pmcid = PubMedFetcher.resolve_pmcid("10.9999/nonexistent")
     assert pmcid is None
 
@@ -368,3 +368,17 @@ def test_pubmed_ncbi_params_no_key(tmp_path, monkeypatch):
 def test_pubmed_clean_doi_complex():
     from paperman.fetchers.pubmed import PubMedFetcher
     assert PubMedFetcher._clean_doi("pii: S12345. 10.1234/complex.test.6789") == "10.1234/complex.test.6789"
+
+
+def test_pmc_converter_current_endpoint_and_rejects_wrong_identifier():
+    from unittest.mock import Mock, patch
+    from paperman.fetchers.pubmed import PubMedFetcher
+    response = Mock()
+    response.json.return_value = {'records': [{'doi': '10.1234/other', 'pmcid': 'PMC123'}]}
+    with patch('paperman.utils.arxiv_rate.polite_get', return_value=response) as get:
+        assert PubMedFetcher.resolve_pmcid('10.1234/test') is None
+        assert get.call_args.args[1] == 'https://pmc.ncbi.nlm.nih.gov/tools/idconv/api/v1/articles/'
+        assert get.call_args.kwargs['params']['ids'] == '10.1234/test'
+    response.json.side_effect = ValueError('non-JSON gateway')
+    with patch('paperman.utils.arxiv_rate.polite_get', return_value=response):
+        assert PubMedFetcher.resolve_pmcid('10.1234/test') is None

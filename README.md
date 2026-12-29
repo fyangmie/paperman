@@ -13,12 +13,28 @@ git clone https://github.com/fyangmie/paperman.git
 cd paperman
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -c requirements-tested.txt '.[dev]'
+python -m pip install -c requirements-tested.txt .
 paperman-doctor
-paperman-bulk /absolute/path/dois.txt --output /absolute/path/pdf-task --timeout 180
 ```
 
-DOI 文件每行一条。再次运行同一命令会检查已有 PDF、跳过可读文件并重试失败项。每篇 DOI 有独立超时；超时后继续下一篇。需要人工复核的文件标记 needs_review。记录的 DOI 文本命中并不等同于完整内容人工审查。
+### 下载一篇或一批论文
+
+在已激活的环境中任选一种。单篇支持 DOI 或 doi.org 链接。
+
+```bash
+paperman-run --doi 10.1038/s41467-018-03207-x --output ~/papers/single --pdf-only
+```
+
+批量下载时把 DOI 放进 ~/dois.txt，每行一个。CSV、TSV 需要 DOI 列，Excel 可另存为 UTF-8 CSV。也可以直接传入 OpenAlex JSONL。
+
+```bash
+paperman-run ~/dois.txt --output ~/papers/batch01 --workers 4 --pdf-only
+```
+
+- 打开任务目录下的 `verified_pdfs/` 查看 PDF。文件名中的 DOI 斜线替换为 `@`。
+- 用 `watch -n 10 cat ~/papers/batch01/summary.json` 查看批次进度。用浏览器打开 `report.html`，或在 `results.csv` 中查看逐篇来源和失败原因。
+- 中断后保留整个任务目录并重跑原命令。换清单时换一个输出目录。书目相同且通过文件核验的成功项会跳过。
+- 默认无需模型密钥。可选 OCR、DeepSeek、代理、服务器存储和补下载设置见[统一流程](docs/UNIFIED_WORKFLOW.md)。
 
 HTML/XML 是独立的语料采集流程：
 
@@ -32,7 +48,7 @@ python -m paperman.corpus report -o /absolute/path/corpus
 
 ## 下载流程
 
-PDF 获取元数据后，按已有 arXiv 编号 → PMC → Sci-Hub → 出版社尝试；失败等待 3 秒再试一轮；仍失败才用标题检索 arXiv，并保守匹配 DOI 或标题与作者。默认来源顺序保留本分支既有设置；paperman-bulk 的 --sources 和 --retries 可覆盖本次任务设置。
+`paperman-run` 默认先尝试输入元数据中的开放链接，再依次尝试 arXiv 编号、PMC、Sci-Hub、出版社，最后按标题检索 arXiv。用 `--sources open_access,arxiv,pmc,publisher,arxiv_title` 可限定来源。普通轮次默认不重复，来源暂停后的补跑由 `--deferred-retries` 控制。
 
 出版社步骤会逐个尝试元数据和模板提供的 PDF 地址，并在失败时解析文章落地页；未知 DOI 前缀也会进入这一兜底流程。没有可解析链接、权限不足或人机验证仍可能导致失败。
 
@@ -50,3 +66,38 @@ HTML/XML 不由 PDF 下载成功自动产生；正文识别、机构访问、API
 requirements-tested.txt 记录本次验证环境的精确依赖版本，供 pip 约束使用；它不是覆盖所有平台的带哈希锁文件。旧 pixi 配置保留用于上游兼容，尚未重新生成其锁文件；本分支以以上 pip 安装方式为验证入口。
 
 发布代码时保留 LICENSE 和上游来源说明。下载语料、认证配置、浏览器数据和任务日志留在仓库外；本分支不附带个人语料库。
+
+## PMC 流式续传与 arXiv 限流重试
+
+PMC 使用官方开放存储并核对 DOI 与开放状态。PDF 边传边写入 DOI 任务目录下的隐藏 `.pmc-*.part` 文件；中断后，在官方 MD5 或强 ETag 可确认文件身份时发送 Range 续传请求。服务器忽略 Range 时从头写入，避免拼接不同文件。完整文件通过长度、PDF 文件头和官方 MD5（如提供）检查后才改名保存，再进行批量流程的 DOI 核验。不要删除或单独移动部分文件及其同名 JSON；迁移时复制整个任务目录。
+
+连接超时为 10 秒，单次读取无数据超时为 25 秒，连接异常最多尝试三次。各来源墙钟上限仍优先，不会无限等待；未完成部分会保留供下次执行续传。传输字节数和事件记入每次尝试的 `stages.jsonl`。
+
+以下是面向失败清单的专项例子，不改变默认来源顺序：
+
+```bash
+PAPERMAN_ARXIV_POLITE=1 paperman-bulk failed-dois.txt \
+  --output /absolute/path/pdf-task \
+  --export-dir /absolute/path/2026-11-03 \
+  --sources pmc,arxiv_title --retries 0 --timeout 2100 \
+  --source-budgets '{"pmc":1800,"arxiv_title":180}'
+```
+
+`PAPERMAN_ARXIV_POLITE=1` 启用 Linux/WSL 的跨进程 API 锁，正常请求间隔至少 10 秒；429 响应按 Retry-After 退避，最少等待 60 秒，最多额外重试一次。锁和退避状态默认在 `~/.cache/paperman`，可用 `PAPERMAN_ARXIV_RATE_DIR` 指定。并行进程必须共享该目录。来源总时限可能在退避期间结束，下次执行仍遵守保留的退避时间。
+
+导出目录只收录完整且未被判为无效的 PDF。名称中的 DOI 斜杠替换为 `@`，其他不安全字符采用百分号编码。自动更新 `downloaded_dois.txt` 和 `needs_review_dois.txt`；原任务目录保留恢复状态。硬链接可避免同一磁盘重复占用空间，请勿直接改写导出的 PDF 内容。
+
+### 有进展时自动继续续传
+
+`paperman-bulk` 支持 `--progress-rounds 8 --stalled-retries 2`：每篇最多运行八个有独立时限的轮次；部分文件字节增加时自动继续，连续无进展时最多额外尝试两次并退避。默认仍只运行一轮，需显式开启。每轮日志保留在同一尝试目录，调度决定记录于 `continuation.jsonl`。也可通过 `PAPERMAN_PROGRESS_ROUNDS` 和 `PAPERMAN_STALLED_RETRIES` 配置。单轮 `--timeout` 与总轮次数共同约束最坏运行时间。
+
+批处理优先复用已有 DOI 元数据；更新缓存时保留已有而新响应缺失的 PMCID、PMID 与 arXiv 编号。PMCID 查询使用独立的跨进程锁，至少间隔两秒，遇到 429 遵守 Retry-After；该限速不与 arXiv 共用计时器。
+
+
+## PDF 身份核验（2026-11-10）
+
+正式导出仅包含身份核验通过的 PDF。规则检查前两页（含可能的封面），要求标题与 DOI 或作者共同匹配；全文参考文献中的 DOI 命中不再作为成功依据。不同 DOI 的同哈希文件触发冲突核验。广告、媒体宣传册等链接被过滤，错误候选隔离后继续下一来源。
+
+规则不确定的候选可通过批量参数 `--identity-api` 使用已配置的 DeepSeek，产生 API 费用。默认不调用模型。离线复核脚本 `download/identity_api_batch.py --max-calls N` 是本次工作区工具，有显式调用上限；不在本仓库发行包中。API 仅接收目标元数据和前两页提取文字，结果按文件哈希、目标元数据、提示版本、模型与接口地址缓存；标题、作者与引文必须能在输入中找到。无文本、解析错误、API 错误或证据不足保持待核验，不自动视为成功。`--ocr` 可启用本地 OCR。身份匹配不能保证每一页都有可见正文。
+
+任务目录 `identity_candidates` 保存不通过的候选。待核验不会阻止后续重试，也不会导出到正式 PDF 目录。模型辅助通过是身份核验，不等于人工审查全文或判断文献是否符合研究纳入标准。

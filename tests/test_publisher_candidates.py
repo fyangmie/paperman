@@ -17,6 +17,7 @@ def response(url, body):
     return r
 
 
+@pytest.mark.usefixtures('accept_identity')
 def test_pipeline_tries_next_pdf_without_eager_landing_fetch(tmp_path):
     paper = Paper(doi="10.9999/example", fulltext_links=[
         {"URL": "https://example.org/first.pdf"},
@@ -67,6 +68,7 @@ def test_landing_with_different_doi_is_rejected():
         assert list(PublisherDownloader().iter_pdf_urls(Paper(doi="10.9999/test"))) == []
 
 
+@pytest.mark.usefixtures('accept_identity')
 def test_template_failure_reaches_landing(tmp_path):
     paper = Paper(doi="10.1002/example", landing_url="https://example.org/article")
     page = response(paper.landing_url, '<meta name="citation_pdf_url" content="/real.pdf">')

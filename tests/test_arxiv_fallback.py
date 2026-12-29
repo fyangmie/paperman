@@ -1,3 +1,4 @@
+import pytest
 from unittest.mock import Mock, patch
 from paperman.models.paper import Paper
 from paperman.fetchers.arxiv import ArxivFetcher
@@ -22,8 +23,9 @@ def test_ambiguous_title_rejected():
     assert lookup(feed(extra=extra)) is None
 
 def test_order():
-    assert [x.name for x in DownloadPipeline().downloaders] == ["arxiv","pmc","scihub","publisher"]
+    assert [x.name for x in DownloadPipeline().downloaders] == ["open_access","arxiv","pmc","scihub","publisher"]
 
+@pytest.mark.usefixtures('accept_identity')
 def test_title_fallback_after_both_rounds(tmp_path):
     class Fail:
         name="publisher"
@@ -43,6 +45,7 @@ def test_title_fallback_after_both_rounds(tmp_path):
     assert original.doi=="10.1/test" and original.pdf_source=="arxiv_title"
     assert original.arxiv_id=="2401.12345v2"
 
+@pytest.mark.usefixtures('accept_identity')
 def test_early_success_does_not_search(tmp_path):
     source=Mock(name="success");source.name="pmc";source.iter_pdf_urls.return_value=iter(["https://example/test.pdf"]);source.download.return_value=tmp_path/"ok.pdf"
     pipeline=DownloadPipeline();pipeline.downloaders=[source]

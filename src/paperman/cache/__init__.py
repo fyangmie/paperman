@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+import os
 from pathlib import Path
 from typing import Optional
 
@@ -9,9 +10,15 @@ from paperman.models.paper import Paper
 CACHE_DIR = Path.home() / ".cache" / "paperman"
 
 
+def cache_dir():
+    """Allow isolated metadata/identity caches without changing the user's home."""
+    return Path(os.environ.get("PAPERMAN_CACHE_DIR", str(CACHE_DIR))).expanduser()
+
+
 def _ensure_db():
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(CACHE_DIR / "papers.db"))
+    directory = cache_dir()
+    directory.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(directory / "papers.db"), timeout=20)
     conn.execute("""
         CREATE TABLE IF NOT EXISTS papers (
             doi TEXT PRIMARY KEY,
@@ -51,6 +58,11 @@ class PaperCache:
     def set(self, paper: Paper) -> None:
         if not paper.doi:
             return
+        previous = self.get(paper.doi)
+        if previous:
+            for field in ("pmcid", "pmid", "arxiv_id"):
+                if not getattr(paper, field) and getattr(previous, field):
+                    setattr(paper, field, getattr(previous, field))
         self.conn.execute(
             "INSERT OR REPLACE INTO papers (doi, pmid, pmcid, arxiv_id, data, pdf_path) VALUES (?, ?, ?, ?, ?, ?)",
             (

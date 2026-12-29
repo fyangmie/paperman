@@ -150,11 +150,22 @@ class PubMedFetcher(BaseFetcher):
 
     @staticmethod
     def resolve_pmcid(doi: str) -> Optional[str]:
-        url = "https://www.ncbi.nlm.nih.gov/pmc/utils/idconv/v1.0/"
-        resp = http.get(url, params=PubMedFetcher._ncbi_params(ids=doi, format="json"))
+        url = "https://pmc.ncbi.nlm.nih.gov/tools/idconv/api/v1/articles/"
+        from paperman.utils.arxiv_rate import polite_get
+        resp = polite_get(http, url, rate_key="pmc-idconv", source="pmc_lookup",
+                          interval=2.0, timeout=20,
+                          params=PubMedFetcher._ncbi_params(ids=doi, format="json", tool="paperman"))
         if resp is None:
             return None
-        records = resp.json().get("records", [])
-        if records and "pmcid" in records[0]:
-            return records[0]["pmcid"]
+        try:
+            records = resp.json().get("records", [])
+            for record in records:
+                returned = record.get("doi") or record.get("requested-id")
+                if returned and str(returned).strip().lower() != doi.strip().lower():
+                    continue
+                pmcid = record.get("pmcid", "")
+                if re.fullmatch(r"PMC\d+", str(pmcid)):
+                    return pmcid
+        except (ValueError, AttributeError, TypeError):
+            return None
         return None

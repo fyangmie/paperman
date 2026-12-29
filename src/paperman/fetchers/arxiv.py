@@ -8,6 +8,15 @@ from paperman.models.paper import Paper, SourceType
 from paperman.utils.network import http
 
 
+def _api_get(url, **kwargs):
+    import os
+    if os.environ.get("PAPERMAN_ARXIV_POLITE") == "1":
+        from paperman.utils.arxiv_rate import polite_get
+        kwargs.setdefault("timeout", 20)
+        return polite_get(http, url, **kwargs)
+    return http.get(url, **kwargs)
+
+
 ARXIV_API = "https://export.arxiv.org/api/query"
 
 
@@ -26,13 +35,13 @@ class ArxivFetcher(BaseFetcher):
 
     def _fetch_by_id(self, arxiv_id: str) -> Optional[Paper]:
         arxiv_id = arxiv_id.split("v")[0]  # strip version
-        resp = http.get(f"{ARXIV_API}?id_list={arxiv_id}&max_results=1")
+        resp = _api_get(f"{ARXIV_API}?id_list={arxiv_id}&max_results=1")
         if resp is None:
             return None
         return self._parse_entry(self._first_entry(resp.text), arxiv_id)
 
     def _search(self, query: str) -> Optional[Paper]:
-        resp = http.get(ARXIV_API, params={"search_query": f"all:{query}", "max_results": 5, "sortBy": "relevance"})
+        resp = _api_get(ARXIV_API, params={"search_query": f"all:{query}", "max_results": 5, "sortBy": "relevance"})
         if resp is None:
             return None
         entry = self._first_entry(resp.text)
@@ -60,7 +69,7 @@ class ArxivFetcher(BaseFetcher):
         if not paper.title:
             return None
         title = " ".join(re.findall(r"\w+", paper.title, flags=re.UNICODE))
-        response = http.get(ARXIV_API, params={
+        response = _api_get(ARXIV_API, params={
             "search_query": 'ti:"' + title + '"', "max_results": 10,
             "sortBy": "relevance"}, timeout=20)
         if response is None:

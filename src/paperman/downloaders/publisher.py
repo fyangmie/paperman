@@ -67,8 +67,8 @@ class PublisherDownloader(BaseDownloader):
     # the DOI suffix alone. Discover their PDF links rather than guess an ID.
     landing_first = {"10.1093", "10.1210", "10.1242", "10.1084", "10.2337",
                      "10.1136", "10.1681", "10.2147", "10.21037", "10.1115"}
-    pdf_path = re.compile(r"/(?:articlepdf|doi/(?:e?pdf|pdfdirect)|content/pdf|pdfft|article-pdf)/|/pdfft(?:$|[?])|\.pdf(?:$|[?])", re.I)
-    excluded_link = re.compile(r"supplement|supporting|appendix|citation|reference|related|recommended", re.I)
+    pdf_path = re.compile(r"/(?:articlepdf|doi/(?:e?pdf|pdfdirect)|content/pdf|pdfft|article-pdf)/|/(?:pdfft|pdf)(?:$|[?])|\.pdf(?:$|[?])", re.I)
+    excluded_link = re.compile(r"supplement|supporting|appendix|citation|reference|related|recommended|media[-_ ]?pack|advertis|brochure|author[-_ ]?guideline|subscription|rate[-_ ]?card", re.I)
 
     @staticmethod
     def _url(value: str, base: str = "") -> Optional[str]:

@@ -31,6 +31,7 @@ Homepage = "https://github.com/fyangmie/paperman"
 [project.scripts]
 paperman = "paperman.cli:main"
 paperman-bulk = "paperman.bulk:main"
+paperman-run = "paperman.workflow:main"
 paperman-doctor = "paperman.doctor:main"
 
 [build-system]
