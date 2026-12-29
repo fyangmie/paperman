@@ -4,11 +4,17 @@
 
 基于 [laq12345/paperman](https://github.com/laq12345/paperman) 的社区修改版本，保留原作者署名和 MIT 许可。上游基线为提交 a8df113；本分支增加网络诊断、批次记录、HTML/XML 采集和迁移支持，不是上游官方发布。
 
-## 安装与使用
+## 第一次使用
+
+只下载 PDF 时，按下面三步操作即可。默认保存在运行命令的电脑上，无需配置服务器或模型密钥。要直接保存到服务器，请完成第 1 步，再看[服务器存储说明](docs/UNIFIED_WORKFLOW.md#本机下载并同步到服务器)。
+
+### 1. 安装一次
 
 支持 Python 3.11+，批量进程控制面向 Linux / Windows WSL。当前本机验证环境为 Linux Python 3.12；原生 Windows 批量控制尚未支持。
 
 ```bash
+cd ~
+python3 --version
 git clone https://github.com/fyangmie/paperman.git
 cd paperman
 python3 -m venv .venv
@@ -17,7 +23,16 @@ python -m pip install -c requirements-tested.txt .
 paperman-doctor
 ```
 
-### 下载一篇或一批论文
+如果 Ubuntu 提示缺少 Git 或 venv，运行 `sudo apt update && sudo apt install git python3-venv`。确认 Python 版本至少为 3.11。
+
+以后重新打开 Linux 或 WSL 终端，只需重新激活环境：
+
+```bash
+cd ~/paperman
+source .venv/bin/activate
+```
+
+### 2. 下载一篇或一批论文
 
 在已激活的环境中任选一种。单篇支持 DOI 或 doi.org 链接。
 
@@ -25,18 +40,47 @@ paperman-doctor
 paperman-run --doi 10.1038/s41467-018-03207-x --output ~/papers/single --pdf-only
 ```
 
-批量下载时把 DOI 放进 ~/dois.txt，每行一个。CSV、TSV 需要 DOI 列，Excel 可另存为 UTF-8 CSV。也可以直接传入 OpenAlex JSONL。
+批量下载时把 DOI 放进 `~/dois.txt`，每行一个。可以用 `nano ~/dois.txt` 粘贴下列示例，按 Ctrl+O、回车保存，再按 Ctrl+X 退出。
+
+```text
+10.1038/s41467-018-03207-x
+10.3390/polym12071484
+```
+
+CSV、TSV 需要 DOI 列，Excel 可另存为 UTF-8 CSV。也可以直接传入 OpenAlex JSONL。
 
 ```bash
 paperman-run ~/dois.txt --output ~/papers/batch01 --workers 4 --pdf-only
 ```
 
+上面两条下载命令选一条即可。换一篇 DOI 时也要换任务目录，例如把 `single` 改成 `single02`。
+
+### 3. 查看进度、取出 PDF 和续跑
+
+以批量示例为例，保留下载终端，另开一个终端查看进度。单篇示例将路径里的 `batch01` 换成 `single`。
+
+```bash
+watch -n 10 cat ~/papers/batch01/summary.json
+```
+
+在进度窗口按 Ctrl+C 只退出查看。在下载窗口按 Ctrl+C 会停止任务。关闭 WSL 或关机会中断下载。
+
+| 字段或状态 | 含义 |
+|---|---|
+| `selected` / `saved_pdf_papers` | 本批 DOI 总数 / 已保存篇数 |
+| `pending` / `deferred` | 尚未尝试 / 来源暂时不可用，稍后可补跑 |
+| `needs_review` / `wrong_pdf` | 需要复核 / 候选文件不匹配 |
+| `recovering` / `running` | 正在核验旧文件 / 正在处理队列 |
+| `completed` | 队列已处理完，仍可能有未下载的 DOI |
+
+在 WSL 中可运行 `explorer.exe "$(wslpath -w ~/papers/batch01)"` 打开结果文件夹。
+
 - 打开任务目录下的 `verified_pdfs/` 查看 PDF。文件名中的 DOI 斜线替换为 `@`。
-- 用 `watch -n 10 cat ~/papers/batch01/summary.json` 查看批次进度。用浏览器打开 `report.html`，或在 `results.csv` 中查看逐篇来源和失败原因。
+- 用浏览器打开 `report.html`，或在 `results.csv` 中查看逐篇来源和失败原因。
 - 中断后保留整个任务目录并重跑原命令。换清单时换一个输出目录。书目相同且通过文件核验的成功项会跳过。
 - 默认无需模型密钥。可选 OCR、DeepSeek、代理、服务器存储和补下载设置见[统一流程](docs/UNIFIED_WORKFLOW.md)。
 
-HTML/XML 是独立的语料采集流程：
+## 可选功能：HTML/XML 采集
 
 ```bash
 python -m paperman.corpus discover --identifiers /absolute/path/dois.txt --config examples/corpus.toml -o /absolute/path/corpus
